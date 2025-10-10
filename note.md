@@ -1,5 +1,6 @@
 # 复现笔记
 ## 配置
+git clone以前apt安装`git-lfs`，或者之后`git lfs pull`拉素材
 ```sh
 docker build -f docker/simulation.dockerfile \
   --build-arg ISAACSIM_VERSION=4.5.0 \
@@ -29,17 +30,28 @@ docker run --name test-isaaclab -itd --privileged --gpus all --network host \
 
 docker exec -it test-isaaclab /bin/bash
 
-
-
-# 可以测试GUI和RL功能是否正常: 
-# export DISPLAY=:0
-# python isaaclab/scripts/tutorials/00_sim/log_time.py
+# 可以测试GUI和RL功能是否正常 
+# python isaaclab/scripts/tutorials/00_sim/log_time.py --headless
 # python scripts/reinforcement_learning/rsl_rl/train.py --task=Isaac-Ant-v0 --headless
+```
 
+容器内干净启动一个isaac-sim GUI
+```sh
+export DISPLAY=:0
+
+/workspace/isaaclab/_isaac_sim/isaac-sim.sh --reset-user 
+```
+窗口会在宿主机弹出；打开某些硬编码到`绝对路径`的USD（e.g., `gate.usd`）,对应纹理的路径改成新的绝对路径: `/workspace/isaac_drone_racer/assets/gate/textures/bitmap.png`,然后保存usd即可（不需要保存scene）
+
+运行穿越机本来的功能代码
+```sh
 cd isaac_drone_racer && ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install -e .
 
-python3 scripts/rl/train.py --task Isaac-Drone-Racer-v0 --headless --num_envs 4096
-# python3 scripts/rl/train.py --task Isaac-Drone-Racer-v0 --headless --num_envs 4096 env.actions.control_action.use_motor_model=False
+python scripts/rl/train.py --task Isaac-Drone-Racer-v0 --headless --num_envs 4096
+# export DISPLAY=:0 && python scripts/rl/train.py --task Isaac-Drone-Racer-v0 --num_envs 128
+# python scripts/rl/train.py --task Isaac-Drone-Racer-v0 --headless --num_envs 4096 env.actions.control_action.use_motor_model=False
 
+export DISPLAY=:0
 
+python3 scripts/rl/play.py --task Isaac-Drone-Racer-Play-v0 --num_envs 1 --checkpoint /workspace/isaac_drone_racer/logs/skrl/drone_racer/2025-10-10_08-41-57_ppo_torch/checkpoints/best_agent.pt
 ```
