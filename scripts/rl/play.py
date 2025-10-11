@@ -7,6 +7,7 @@
 # which is licensed under the BSD-3-Clause License.
 
 import argparse
+import sys
 
 from isaaclab.app import AppLauncher
 
@@ -51,7 +52,17 @@ parser.add_argument("--log", type=int, default=None, help="Log the observations 
 
 # append AppLauncher cli args
 AppLauncher.add_app_launcher_args(parser)
-args_cli = parser.parse_args()
+args_cli, hydra_args = parser.parse_known_args()
+
+# Allow Hydra overrides after AppLauncher parses CLI.
+sys.argv = [sys.argv[0]] + hydra_args
+
+# Enable USD cameras automatically if FPV camera is requested through Hydra.
+if any(
+    arg.startswith("env.enable_fpv_camera=") and arg.split("=", 1)[1].lower() in {"true", "1", "yes"}
+    for arg in hydra_args
+):
+    args_cli.enable_cameras = True
 # always enable cameras to record video
 if args_cli.video:
     args_cli.enable_cameras = True

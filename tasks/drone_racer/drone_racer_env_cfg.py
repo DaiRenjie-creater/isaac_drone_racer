@@ -203,13 +203,20 @@ class DroneRacerEnvCfg(ManagerBasedRLEnvCfg):
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
 
+    enable_fpv_camera: bool = False
+    """Enable the FPV tiled camera during simulation."""
+
     # Post initialization
     def __post_init__(self) -> None:
         """Post initialization."""
 
-        # Disable IMU and Tiled Camera
+        # Disable IMU by default
         self.scene.imu = None
-        self.scene.tiled_camera = None
+        if not self.enable_fpv_camera:
+            self.scene.tiled_camera = None
+            self.commands.target.record_fpv = False
+        else:
+            self.commands.target.record_fpv = True
 
         # MDP settings
         self.observations.critic = None
@@ -239,13 +246,19 @@ class DroneRacerEnvCfg_PLAY(ManagerBasedRLEnvCfg):
     rewards: RewardsCfg = RewardsCfg()
     terminations: TerminationsCfg = TerminationsCfg()
 
+    enable_fpv_camera: bool = True
+
     # Post initialization
     def __post_init__(self) -> None:
         """Post initialization."""
 
-        # Disable IMU and Tiled Camera
+        # Disable IMU for play mode
         self.scene.imu = None
-        self.scene.tiled_camera = None
+        if not self.enable_fpv_camera:
+            self.scene.tiled_camera = None
+            self.commands.target.record_fpv = False
+        else:
+            self.commands.target.record_fpv = True
 
         # MDP settings
         self.observations.critic = None

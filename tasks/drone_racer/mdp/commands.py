@@ -21,6 +21,7 @@ from isaaclab.markers import VisualizationMarkers, VisualizationMarkersCfg
 from isaaclab.markers.config import FRAME_MARKER_CFG
 from isaaclab.sensors import TiledCamera
 from isaaclab.utils import configclass
+from pathlib import Path
 
 from .events import reset_after_prev_gate
 
@@ -52,6 +53,8 @@ class GateTargetingCommand(CommandTerm):
             self.fourcc = cv2.VideoWriter_fourcc(*"mp4v")
             self.sensor_cfg: SceneEntityCfg = SceneEntityCfg("tiled_camera")
             self.sensor: TiledCamera = self._env.scene.sensors[self.sensor_cfg.name]
+            self.fpv_dir = Path.cwd()
+            self._current_video_path: Path | None = None
 
         # extract the robot and track for which the command is generated
         self.robot: Articulation = env.scene[cfg.asset_name]
@@ -107,13 +110,16 @@ class GateTargetingCommand(CommandTerm):
 
     def _resample_command(self, env_ids: Sequence[int]):
         # Release and reinitialize video writer only after the first iteration
-        if hasattr(self, "out") and self.cfg.record_fpv:
-            self.out.release()
-            print(f"FPV video saved as fpv_{self.video_id}.mp4")
-            self.video_id += 1
-
         if self.cfg.record_fpv:
-            self.out = cv2.VideoWriter(f"fpv_{self.video_id}.mp4", self.fourcc, 100, (1000, 1000))
+            if hasattr(self, "out"):
+                self.out.release()
+                if self._current_video_path is not None:
+                    print(f"FPV video saved to {self._current_video_path}")
+                self.video_id += 1
+
+            video_path = self.fpv_dir / f"fpv_{self.video_id:03d}.mp4"
+            self._current_video_path = video_path
+            self.out = cv2.VideoWriter(str(video_path), self.fourcc, 100, (1000, 1000))
 
         if self.cfg.randomise_start is None:
             self.next_gate_idx[env_ids] = 0
@@ -155,10 +161,14 @@ class GateTargetingCommand(CommandTerm):
             )
 
     def _update_command(self):
-        if self.cfg.record_fpv:
-            image = self.sensor.data.output["rgb"][0].cpu().numpy()
-            image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)
-            self.out.write(image)
+        if self.cfg.record_fpv and hasattr(self, "out"):
+            image = self.sensor.data.output["rgb"][0][..., :3]
+            if image.dtype == torch.uint8:
+                frame = image.cpu().numpy()
+            else:
+                frame = torch.clamp(image, 0.0, 1.0).mul(255.0).to(dtype=torch.uint8).cpu().numpy()
+            frame = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+            self.out.write(frame)
 
         next_gate_positions = self.track.data.object_com_pos_w[self.env_ids, self.next_gate_idx]
         next_gate_orientations = self.track.data.object_quat_w[self.env_ids, self.next_gate_idx]
@@ -213,6 +223,12 @@ class GateTargetingCommand(CommandTerm):
         # update the markers
         self.target_visualizer.visualize(self.next_gate_w[:, :3], self.next_gate_w[:, 3:])
         self.drone_visualizer.visualize(self.robot.data.root_pos_w, self.robot.data.root_quat_w)
+
+    def __del__(self):
+        if getattr(self.cfg, "record_fpv", False) and hasattr(self, "out"):
+            self.out.release()
+            if self._current_video_path is not None:
+                print(f"FPV video saved to {self._current_video_path}")
 
 
 @configclass
