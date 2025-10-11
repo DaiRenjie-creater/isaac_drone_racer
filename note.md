@@ -47,6 +47,8 @@ export DISPLAY=:0
 ```sh
 cd isaac_drone_racer && ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install -e .
 
+python -m pytest tests/test_dynamics.py
+
 python scripts/rl/train.py --task Isaac-Drone-Racer-v0 --headless --num_envs 4096
 # export DISPLAY=:0 && python scripts/rl/train.py --task Isaac-Drone-Racer-v0 --num_envs 128
 # python scripts/rl/train.py --task Isaac-Drone-Racer-v0 --headless --num_envs 4096 env.actions.control_action.use_motor_model=False

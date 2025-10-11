@@ -59,7 +59,7 @@ RUN chmod +x ${ISAACLAB_PATH}/isaaclab.sh
 RUN ln -sf ${ISAACSIM_ROOT_PATH} ${ISAACLAB_PATH}/_isaac_sim
 
 RUN ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install --upgrade pip && \
-    ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install toml SciencePlots pxr
+    ${ISAACLAB_PATH}/isaaclab.sh -p -m pip install toml SciencePlots pxr pytest lark
 
 RUN --mount=type=cache,target=/var/cache/apt \
     ${ISAACLAB_PATH}/isaaclab.sh -p ${ISAACLAB_PATH}/tools/install_deps.py apt ${ISAACLAB_PATH}/source

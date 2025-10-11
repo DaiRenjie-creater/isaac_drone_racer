@@ -15,7 +15,7 @@ from isaaclab.assets import Articulation
 from isaaclab.managers import ActionTerm, ActionTermCfg
 from isaaclab.utils import configclass
 
-from dynamics import Allocation, Motor
+from dynamics import Allocation, BodyRateController, Motor
 from utils.logger import log
 
 if TYPE_CHECKING:
@@ -65,6 +65,28 @@ class ControlAction(ActionTerm):
             device=self.device,
             dtype=self._raw_actions.dtype,
         )
+        self._control_mode = self.cfg.control_mode.lower()
+        max_motor_thrust = self.cfg.thrust_coef * (self.cfg.omega_max**2)
+        self._max_motor_thrust = torch.tensor(max_motor_thrust, dtype=self._raw_actions.dtype, device=self.device)
+        self._max_motor_thrust_value = float(max_motor_thrust)
+        self._total_thrust_max = self._max_motor_thrust * 4.0
+        self._max_body_rate = torch.tensor(
+            self.cfg.max_body_rate, dtype=self._raw_actions.dtype, device=self.device
+        ).view(1, 3)
+        self._body_rate_controller: BodyRateController | None = None
+        if self._control_mode == "body_rate":
+            self._body_rate_controller = BodyRateController(
+                num_envs=self.num_envs,
+                rate_gains=self.cfg.rate_gains,
+                inertia=self.cfg.body_inertia,
+                max_body_rates=self.cfg.max_body_rate,
+                device=self.device,
+                dtype=self._raw_actions.dtype,
+            )
+        elif self._control_mode != "motor":
+            raise ValueError(f"Unsupported control_mode '{self.cfg.control_mode}'.")
+        self._throttle_min = float(self.cfg.throttle_limits[0])
+        self._throttle_max = float(self.cfg.throttle_limits[1])
 
     """
     Properties.
@@ -95,8 +117,29 @@ class ControlAction(ActionTerm):
 
         self._raw_actions[:] = actions
         clamped = self._raw_actions.clamp_(-1.0, 1.0)
-        mapped = (clamped + 1.0) / 2.0
-        omega_ref = self.cfg.omega_max * mapped
+
+        if self._control_mode == "motor":
+            mapped = (clamped + 1.0) / 2.0
+            omega_ref = self.cfg.omega_max * mapped
+        else:
+            throttle_cmd = clamped[:, 0]
+            throttle_frac = (throttle_cmd + 1.0) * 0.5
+            throttle_frac = throttle_frac.clamp(0.0, 1.0)
+            throttle_frac = self._throttle_min + throttle_frac * (self._throttle_max - self._throttle_min)
+            total_thrust = throttle_frac * self._total_thrust_max
+
+            desired_rates = clamped[:, 1:] * self._max_body_rate
+            current_rates = self._robot.data.root_ang_vel_b
+            if self._body_rate_controller is None:
+                raise RuntimeError("Body-rate controller not initialised.")
+            torque_cmd = self._body_rate_controller.compute(current_rates, desired_rates)
+            wrench_cmd = torch.cat([total_thrust.unsqueeze(1), torque_cmd], dim=1)
+            omega_ref = self._allocation.omega_from_wrench(wrench_cmd, clamp=(0.0, self._max_motor_thrust_value))
+
+            log(self._env, ["throttle_cmd"], total_thrust.unsqueeze(1))
+            log(self._env, ["rate_cmd_x", "rate_cmd_y", "rate_cmd_z"], desired_rates)
+            log(self._env, ["torque_cmd_x", "torque_cmd_y", "torque_cmd_z"], torque_cmd)
+
         omega_real = self._motor.compute(omega_ref)
         self._processed_actions = self._allocation.compute(omega_real)
 
@@ -163,3 +206,13 @@ class ControlActionCfg(ActionTermCfg):
     """Minimum rate of change of angular velocities for each motor in rad/s^2."""
     use_motor_model: bool = False
     """Flag to determine if motor delay is bypassed."""
+    control_mode: str = "body_rate"
+    """Control strategy: 'motor' for direct rotor commands, 'body_rate' for throttle + rate commands."""
+    rate_gains: tuple[float, float, float] = (0.02, 0.02, 0.01)
+    """Proportional gains used by the body-rate controller."""
+    max_body_rate: tuple[float, float, float] = (10.0, 10.0, 5.0)
+    """Maximum absolute commanded body rates in rad/s."""
+    throttle_limits: tuple[float, float] = (0.0, 1.0)
+    """Throttle fraction limits applied after action mapping."""
+    body_inertia: tuple[float, float, float] = (0.003, 0.003, 0.006)
+    """Diagonal inertia values (kg·m²) used in the body-rate controller."""

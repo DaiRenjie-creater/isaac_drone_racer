@@ -23,7 +23,7 @@ class Allocation:
         - dtype (torch.dtype): Desired tensor dtype
         """
         sqrt2_inv = 1.0 / torch.sqrt(torch.tensor(2.0, dtype=dtype, device=device))
-        A = torch.tensor(
+        base_matrix = torch.tensor(
             [
                 [1.0, 1.0, 1.0, 1.0],
                 [arm_length * sqrt2_inv, -arm_length * sqrt2_inv, -arm_length * sqrt2_inv, arm_length * sqrt2_inv],
@@ -33,8 +33,17 @@ class Allocation:
             dtype=dtype,
             device=device,
         )
-        self._allocation_matrix = A.unsqueeze(0).repeat(num_envs, 1, 1)
+        self._allocation_matrix = base_matrix.unsqueeze(0).repeat(num_envs, 1, 1)
+        self._allocation_matrix_inv = torch.linalg.pinv(base_matrix).unsqueeze(0).repeat(num_envs, 1, 1)
         self._thrust_coeff = thrust_coeff
+
+    @property
+    def allocation_matrix(self) -> torch.Tensor:
+        return self._allocation_matrix
+
+    @property
+    def allocation_matrix_inv(self) -> torch.Tensor:
+        return self._allocation_matrix_inv
 
     def compute(self, omega):
         """
@@ -49,3 +58,23 @@ class Allocation:
         thrusts_ref = self._thrust_coeff * omega**2
         thrust_torque = torch.bmm(self._allocation_matrix, thrusts_ref.unsqueeze(-1)).squeeze(-1)
         return thrust_torque
+
+    def motor_thrust_from_wrench(self, wrench: torch.Tensor) -> torch.Tensor:
+        """Compute individual motor thrusts from desired body wrench.
+
+        Args:
+            wrench: Tensor (num_envs, 4) => [total_thrust, mx, my, mz]
+
+        Returns:
+            motor_thrusts: Tensor (num_envs, 4) with per-rotor thrust.
+        """
+        return torch.bmm(self._allocation_matrix_inv, wrench.unsqueeze(-1)).squeeze(-1)
+
+    def omega_from_wrench(self, wrench: torch.Tensor, clamp: tuple[float, float] | None = None) -> torch.Tensor:
+        """Compute rotor angular velocities required to realize a target body wrench."""
+        motor_thrusts = self.motor_thrust_from_wrench(wrench)
+        if clamp is not None:
+            motor_thrusts = motor_thrusts.clamp(clamp[0], clamp[1])
+        motor_thrusts = torch.clamp(motor_thrusts, min=0.0)
+        omega = torch.sqrt(torch.clamp(motor_thrusts / self._thrust_coeff, min=0.0))
+        return omega

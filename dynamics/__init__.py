@@ -7,4 +7,5 @@
 # which is licensed under the BSD-3-Clause License.
 
 from .allocation import Allocation  # noqa: F401
+from .controllers import BodyRateController  # noqa: F401
 from .motor import Motor  # noqa: F401
